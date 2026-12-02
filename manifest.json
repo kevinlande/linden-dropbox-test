@@ -1,0 +1,1 @@
+{ "name": "Linden Dropbox test", "short_name": "Dropbox test", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#f6f8f7", "theme_color": "#1f6b5c" }

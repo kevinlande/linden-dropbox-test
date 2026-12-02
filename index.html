@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dropbox test">
+<link rel="manifest" href="manifest.json">
+<title>Linden Dropbox test</title>
+<style>
+  :root { --bg: #f6f8f7; --panel: #fff; --line: #d8dfdc; --text: #1b2321; --muted: #5d6a66; --accent: #1f6b5c; --bad: #b42318; --good: #12763f; --warn: #9a6200; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1f2322; --panel: #262b2a; --line: #3a4341; --text: #e2e8e5; --muted: #a9b5b1; --accent: #62b8a1; --bad: #f97066; --good: #5fd08b; --warn: #f0b44c; } }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  p { margin: 6px 0; }
+  .muted { color: var(--muted); font-size: 13.5px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 12px 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  button { font: inherit; font-size: 14px; min-height: 36px; padding: 7px 14px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=text] { font: inherit; font-size: 15px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); flex: 1 1 240px; min-width: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td { padding: 6px 6px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  td:first-child { color: var(--muted); width: 42%; }
+  .good { color: var(--good); font-weight: 600; }
+  .bad { color: var(--bad); font-weight: 600; }
+  .warn { color: var(--warn); font-weight: 600; }
+  #thumb { max-width: 160px; border: 1px solid var(--line); border-radius: 6px; display: none; margin-top: 8px; }
+  #log { font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: var(--muted); max-height: 260px; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Dropbox test</h1>
+  <p class="muted">Can Linden sign in to Dropbox from a web page, stay signed in, and read and safely write a BibDesk folder there? Try it in a Safari tab, in the Mac's web app (File &rsaquo; Add to Dock) and on the iPad's Home Screen. It reads your folder; it writes only in a folder of its own, "Linden test", which it deletes at the end.</p>
+  <p class="muted" id="where"></p>
+
+  <div class="card">
+    <h2>1. Sign in</h2>
+    <p class="muted">Two ways: in this window (you go to Dropbox and come back), or in a separate window that closes itself. On the iPad's Home Screen app, try both.</p>
+    <div class="row"><button class="primary" id="signIn">Sign in to Dropbox</button><button id="signInPop">Sign in, in a separate window</button><button id="signOut" disabled>Sign out</button></div>
+    <table id="acct" style="margin-top:10px"></table>
+    <div class="row"><button id="refresh" disabled>Renew the sign-in now</button></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Your BibDesk folder</h2>
+    <p class="muted">The Dropbox folder with your .bib and Papers, as a path from the top of your Dropbox (for example <code>/Bibliography</code>). Leave it empty for all of your Dropbox.</p>
+    <div class="row"><input type="text" id="folder" placeholder="/Bibliography" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="primary" id="run" disabled>Run the tests</button></div>
+  </div>
+
+  <div class="card">
+    <h2>Results</h2>
+    <table id="results"><tr><td>Nothing yet</td><td></td></tr></table>
+    <img id="thumb" alt="The first page of a PDF, from Dropbox's thumbnail">
+    <div class="row"><button id="copy">Copy the report</button></div>
+  </div>
+
+  <div class="card">
+    <h2>Log</h2>
+    <div id="log"></div>
+  </div>
+</main>
+<script>
+'use strict';
+const APP_KEY = 'zbliw00bvrvh5du';
+const API = 'https://api.dropboxapi.com/2/', CONTENT = 'https://content.dropboxapi.com/2/';
+const HERE = location.origin + location.pathname;
+const TEST_DIR = '/Linden test';
+const $ = s => document.querySelector(s);
+const store = {
+  get(k) { try { return localStorage.getItem('dbx.' + k); } catch (e) { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem('dbx.' + k) : localStorage.setItem('dbx.' + k, v); } catch (e) {} }
+};
+const lines = [];
+function log(s) { const t = new Date().toLocaleTimeString() + '  ' + s; lines.push(t); $('#log').textContent = lines.join('\n'); $('#log').scrollTop = 1e9; }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const results = [];
+function result(name, ok, detail) {
+  results.push({ name, ok, detail });
+  $('#results').innerHTML = results.map(r => '<tr><td>' + esc(r.name) + '</td><td><span class="' + (r.ok === true ? 'good' : r.ok === false ? 'bad' : 'warn') + '">' + (r.ok === true ? 'Yes' : r.ok === false ? 'No' : 'Note') + '</span> ' + esc(r.detail || '') + '</td></tr>').join('');
+  log((r => (r.ok === true ? 'OK   ' : r.ok === false ? 'FAIL ' : 'NOTE ') + r.name + ': ' + (r.detail || ''))({ name, ok, detail }));
+}
+
+// Where the page is running.
+const standalone = !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
+const isIPad = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const WHERE = (isIPad ? 'iPad' : /Mac/.test(navigator.platform) ? 'Mac' : navigator.platform) + ', ' + (standalone ? 'web app (Home Screen / Dock)' : 'browser tab');
+$('#where').textContent = 'Running in: ' + WHERE + '.';
+
+// ---- sign-in: OAuth with PKCE, no secret
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const randomString = n => b64url(crypto.getRandomValues(new Uint8Array(n)));
+async function authorizeUrl(mode) {
+  const verifier = randomString(48), state = mode + '.' + randomString(12);
+  store.set('verifier', verifier); store.set('state', state);
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const q = new URLSearchParams({ client_id: APP_KEY, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256',
+    redirect_uri: HERE, token_access_type: 'offline', state });
+  return 'https://www.dropbox.com/oauth2/authorize?' + q;
+}
+$('#signIn').onclick = async () => { location.href = await authorizeUrl('page'); };
+$('#signInPop').onclick = async () => {
+  // (Opened before the await, or Safari counts it as not from a tap.)
+  const w = window.open('about:blank', 'dbxsignin', 'width=520,height=680');
+  const url = await authorizeUrl('popup');
+  if (w) w.location.href = url; else { result('Separate window', false, 'blocked: Safari wouldn’t open it'); }
+};
+async function tokenCall(params) {
+  const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams(Object.assign({ client_id: APP_KEY }, params)) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j.error_description || j.error || r.status) + '');
+  return j;
+}
+function keep(j) {
+  store.set('access', j.access_token);
+  store.set('expires', String(Date.now() + (j.expires_in || 14400) * 1000));
+  if (j.refresh_token) store.set('refreshToken', j.refresh_token);
+}
+async function exchange(code) {
+  const verifier = store.get('verifier');
+  if (!verifier) throw new Error('no verifier in this window’s storage');
+  const j = await tokenCall({ code, grant_type: 'authorization_code', code_verifier: verifier, redirect_uri: HERE });
+  keep(j);
+  store.set('signedInAt', String(Date.now()));
+  store.set('signedInWhere', WHERE);
+  store.set('verifier', null);
+  return j;
+}
+async function renew() {
+  const rt = store.get('refreshToken');
+  if (!rt) throw new Error('not signed in');
+  const j = await tokenCall({ grant_type: 'refresh_token', refresh_token: rt });
+  keep(j);
+  store.set('renewedAt', String(Date.now()));
+  return j;
+}
+async function token() {
+  if (store.get('access') && +store.get('expires') > Date.now() + 60000) return store.get('access');
+  await renew();
+  return store.get('access');
+}
+
+// ---- Dropbox calls
+// (Dropbox-API-Arg is a header, which must be ASCII: anything else as \\uXXXX.)
+const argHeader = o => JSON.stringify(o).replace(/[\u007f-￿]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+async function rpc(path, body) {
+  const r = await fetch(API + path, { method: 'POST', headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }, body: body === undefined ? 'null' : JSON.stringify(body) });
+  const text = await r.text();
+  let j = null; try { j = JSON.parse(text); } catch (e) {}
+  if (!r.ok) { const e = new Error(path + ' ' + r.status + ': ' + ((j && j.error_summary) || text.slice(0, 200))); e.status = r.status; e.body = j; throw e; }
+  return j;
+}
+async function content(path, arg, opts = {}) {
+  const headers = Object.assign({ Authorization: 'Bearer ' + await token(), 'Dropbox-API-Arg': argHeader(arg) }, opts.headers || {});
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/octet-stream';
+  const r = await fetch(CONTENT + path, { method: 'POST', headers, body: opts.body });
+  return r;
+}
+
+// ---- the page
+function showAccount(acc) {
+  const at = t => t ? new Date(+t).toLocaleString() : '—';
+  const rows = [
+    ['Signed in as', acc ? acc.name.display_name + ' (' + acc.email + ')' : (store.get('refreshToken') ? 'yes' : 'no')],
+    ['Kind of account', acc ? acc.account_type['.tag'] + (acc.root_info && acc.root_info['.tag'] === 'team' ? ', with a team space' : '') : '—'],
+    ['Signed in', at(store.get('signedInAt')) + (store.get('signedInWhere') ? ', in ' + store.get('signedInWhere') : '')],
+    ['Last renewed', at(store.get('renewedAt'))],
+    ['Sign-in kept for', store.get('signedInAt') ? Math.round((Date.now() - store.get('signedInAt')) / 3600000 * 10) / 10 + ' hours so far' : '—'],
+  ];
+  $('#acct').innerHTML = rows.map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>').join('');
+  const on = !!store.get('refreshToken');
+  $('#signOut').disabled = $('#refresh').disabled = $('#run').disabled = !on;
+}
+let ACCOUNT = null;
+async function loadAccount() {
+  try { ACCOUNT = await rpc('users/get_current_account'); showAccount(ACCOUNT); return true; }
+  catch (e) { log('account: ' + e.message); showAccount(null); return false; }
+}
+$('#signOut').onclick = async () => {
+  try { await rpc('auth/token/revoke'); } catch (e) {}
+  ['access', 'expires', 'refreshToken', 'signedInAt', 'renewedAt', 'signedInWhere'].forEach(k => store.set(k, null));
+  ACCOUNT = null; showAccount(null); log('signed out');
+};
+$('#refresh').onclick = async () => {
+  try { await renew(); result('Renew the sign-in', true, 'a new token, from the kept refresh token'); }
+  catch (e) { result('Renew the sign-in', false, e.message); }
+  showAccount(ACCOUNT);
+};
+$('#folder').value = store.get('folder') || '';
+$('#copy').onclick = async () => {
+  const text = ['Linden Dropbox test, ' + new Date().toString(), 'Running in: ' + WHERE, 'User agent: ' + navigator.userAgent, '',
+    ...[...$('#acct').rows].map(r => r.cells[0].textContent + ': ' + r.cells[1].textContent), '',
+    ...results.map(r => (r.ok === true ? 'OK   ' : r.ok === false ? 'FAIL ' : 'NOTE ') + r.name + ': ' + (r.detail || '')), '', 'Log:', ...lines].join('\n');
+  try { await navigator.clipboard.writeText(text); $('#copy').textContent = 'Copied'; }
+  catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); $('#copy').textContent = 'Copied'; }
+  setTimeout(() => { $('#copy').textContent = 'Copy the report'; }, 2000);
+};
+
+// ---- the tests
+$('#run').onclick = async () => {
+  $('#run').disabled = true; results.length = 0; $('#thumb').style.display = 'none';
+  let folder = $('#folder').value.trim().replace(/\/+$/, '');
+  if (folder && folder[0] !== '/') folder = '/' + folder;
+  store.set('folder', folder);
+  try { await tests(folder); } catch (e) { result('Stopped', false, e.message); }
+  $('#run').disabled = false;
+};
+async function tests(folder) {
+  // 1. The whole folder, every file in it, in pages of up to 2,000.
+  let t0 = performance.now(), calls = 1, entries = [];
+  try {
+    let page = await rpc('files/list_folder', { path: folder, recursive: true, limit: 2000 });
+    entries.push(...page.entries);
+    while (page.has_more) { page = await rpc('files/list_folder/continue', { cursor: page.cursor }); entries.push(...page.entries); calls++; }
+    const files = entries.filter(e => e['.tag'] === 'file');
+    const pdfs = files.filter(e => /\.pdf$/i.test(e.name)), bibs = files.filter(e => /\.bib$/i.test(e.name));
+    result('List the folder, everything in it', true, files.length + ' files (' + pdfs.length + ' PDFs, ' + bibs.length + ' .bib) in ' + calls + ' calls, ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s');
+    if (bibs.length) result('A .bib', null, bibs.slice(0, 3).map(b => b.path_display).join('; '));
+    const accented = files.find(e => /[^\x00-\x7f]/.test(e.path_display));
+    var PDFS = pdfs, ACCENTED = accented;
+  } catch (e) { result('List the folder', false, e.message); return; }
+
+  // 2. Part of a PDF (its first 1,024 bytes), as the reader asks for pages.
+  const pdf = PDFS.find(p => !/[^\x00-\x7f]/.test(p.path_display)) || PDFS[0];
+  if (pdf) {
+    try {
+      const r = await content('files/download', { path: pdf.id }, { headers: { Range: 'bytes=0-1023' } });
+      const b = new Uint8Array(await r.arrayBuffer());
+      const head = String.fromCharCode(...b.slice(0, 5));
+      result('Download part of a PDF', r.status === 206 && b.length === 1024 && head === '%PDF-', r.status + ', ' + b.length + ' bytes, starts "' + head + '" (' + pdf.name + ', ' + Math.round(pdf.size / 1024) + ' KB)');
+    } catch (e) { result('Download part of a PDF', false, e.message); }
+    // The same with a temporary link: a plain GET (which the offline copy can keep).
+    try {
+      const link = await rpc('files/get_temporary_link', { path: pdf.id });
+      const r = await fetch(link.link, { headers: { Range: 'bytes=0-1023' } });
+      const b = new Uint8Array(await r.arrayBuffer());
+      result('Part of a PDF by a temporary link', r.status === 206 && b.length === 1024, r.status + ', ' + b.length + ' bytes');
+    } catch (e) { result('Part of a PDF by a temporary link', false, e.message); }
+    // A page picture (Dropbox promises them for images, not PDFs).
+    try {
+      const r = await content('files/get_thumbnail_v2', { resource: { '.tag': 'path', path: pdf.id }, format: 'jpeg', size: 'w256h256', mode: 'fitone_bestfit' });
+      if (!r.ok) throw new Error(r.status + ': ' + (await r.text()).slice(0, 160));
+      const blob = await r.blob();
+      $('#thumb').src = URL.createObjectURL(blob); $('#thumb').style.display = 'block';
+      result('A picture of its first page', true, Math.round(blob.size / 1024) + ' KB JPEG (shown below)');
+    } catch (e) { result('A picture of its first page', false, e.message + ' (Linden would draw it itself)'); }
+  } else result('A PDF to read', false, 'no PDF in that folder');
+  if (ACCENTED) {
+    try {
+      const m = await rpc('files/get_metadata', { path: ACCENTED.path_display });
+      result('A name with accents, by its path', m.id === ACCENTED.id, ACCENTED.path_display);
+    } catch (e) { result('A name with accents, by its path', false, e.message); }
+  }
+
+  // 3. Writing safely, in Linden's own test folder: a write made with the
+  // version it was read at is refused if the file has changed since.
+  const path = TEST_DIR + '/test.bib';
+  try {
+    const up = async (text, mode) => {
+      const r = await content('files/upload', { path, mode, autorename: false, mute: true, strict_conflict: true }, { body: new TextEncoder().encode(text) });
+      const j = await r.json().catch(() => ({}));
+      return { status: r.status, j };
+    };
+    const a = await up('@article{a, title = {Étude}}\n', { '.tag': 'overwrite' });
+    if (a.status !== 200) throw new Error('first write ' + a.status + ' ' + JSON.stringify(a.j).slice(0, 160));
+    const b = await up('@article{a, title = {Étude, two}}\n', { '.tag': 'update', update: a.j.rev });
+    result('Write over a file, with its version', b.status === 200, b.status === 200 ? 'version ' + a.j.rev.slice(0, 8) + ' → ' + b.j.rev.slice(0, 8) : b.status + ' ' + JSON.stringify(b.j).slice(0, 160));
+    const c = await up('@article{a, title = {stale}}\n', { '.tag': 'update', update: a.j.rev });
+    const refused = c.status === 409;
+    result('Refused when it changed since (BibDesk saved)', refused, refused ? '409: ' + (c.j.error_summary || '') : 'it was written! ' + c.status);
+    const d = await content('files/download', { path });
+    const text = new TextDecoder().decode(await d.arrayBuffer());
+    result('The file afterwards', /two/.test(text) && /Étude/.test(text), JSON.stringify(text.trim()));
+  } catch (e) { result('Write safely', false, e.message); }
+  try { await rpc('files/delete_v2', { path: TEST_DIR }); result('Clean up', true, '"' + TEST_DIR + '" deleted (in Dropbox’s deleted files)'); }
+  catch (e) { result('Clean up', false, e.message); }
+  // 4. The sign-in, renewed from the kept refresh token.
+  try { await renew(); result('Renew the sign-in', true, 'a new token'); } catch (e) { result('Renew the sign-in', false, e.message); }
+  showAccount(ACCOUNT);
+}
+
+// ---- coming back from Dropbox
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const code = q.get('code'), state = q.get('state'), err = q.get('error_description') || q.get('error');
+  if (code || err) history.replaceState(null, '', location.pathname);
+  if (err) result('Sign in', false, err);
+  if (code) {
+    const popup = /^popup\./.test(state || '');
+    if (state !== store.get('state')) { result('Sign in', false, 'the state didn’t match (this window’s storage: ' + (store.get('state') ? 'another' : 'none') + ')'); }
+    else if (popup && window.opener && !window.opener.closed) {
+      // Hand the code back to the window that opened this one.
+      window.opener.postMessage({ dbxCode: code, state }, location.origin);
+      document.body.innerHTML = '<main><p>Signed in. You can close this window.</p></main>';
+      setTimeout(() => window.close(), 300);
+      return;
+    } else {
+      try { await exchange(code); result('Sign in' + (popup ? ' (separate window, but no way back to the first: finished here)' : ''), popup ? null : true, popup ? 'the separate window had no opener' : 'in this window'); }
+      catch (e) { result('Sign in', false, e.message); }
+    }
+  }
+  if (store.get('refreshToken')) {
+    if (await loadAccount() && !code) log('still signed in from before');
+  } else showAccount(null);
+})();
+window.addEventListener('message', async ev => {
+  if (ev.origin !== location.origin || !ev.data || !ev.data.dbxCode) return;
+  if (ev.data.state !== store.get('state')) { result('Sign in (separate window)', false, 'the state didn’t match'); return; }
+  try { await exchange(ev.data.dbxCode); result('Sign in (separate window)', true, 'the code came back to this window'); await loadAccount(); }
+  catch (e) { result('Sign in (separate window)', false, e.message); }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && store.get('refreshToken')) showAccount(ACCOUNT); });
+</script>
+</body>
+</html>
